@@ -158,6 +158,10 @@ https://codeshelff.onrender.com/
 
 If deployed using Render, make sure your SQLite database is stored on persistent storage if you need data to survive service restarts or redeployments.
 
+### Data retention
+
+The app keeps its full dataset, including built-in examples and user-created programs, subjects, and folders, for at least seven days. After seven days without creating or editing data, the entire dataset is automatically deleted. Cleanup runs at startup and once per minute while the server is running. The app stays empty after the first full cleanup instead of restoring starter examples.
+
 ---
 
 ## 🔌 REST API
@@ -307,3 +311,4 @@ You are free to use, modify, distribute, and build upon CodeShelf for educationa
 **Organize code. Learn faster. Build better.**
 
 🌐 **Live Demo:** https://codeshelff.onrender.com/
+

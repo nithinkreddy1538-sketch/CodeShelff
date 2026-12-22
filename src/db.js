@@ -20,7 +20,19 @@ const db = new sqlite3.Database(dbPath, (err) => {
 db.run('PRAGMA foreign_keys = ON');
 
 function initDb() {
+  const retentionCleanupTimer = setInterval(purgeExpiredData, 60 * 1000);
+  retentionCleanupTimer.unref();
+
   db.serialize(() => {
+    db.run(`
+      CREATE TABLE IF NOT EXISTS app_retention (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        expires_at DATETIME,
+        cleared_at DATETIME
+      )
+    `);
+    db.run("INSERT OR IGNORE INTO app_retention (id, expires_at) VALUES (1, datetime('now', '+7 days'))");
+
     // 1. Create subjects table
     db.run(`
       CREATE TABLE IF NOT EXISTS subjects (
@@ -28,7 +40,8 @@ function initDb() {
         name TEXT UNIQUE NOT NULL,
         description TEXT,
         icon TEXT DEFAULT 'code',
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        expires_at DATETIME
       )
     `);
 
@@ -40,6 +53,7 @@ function initDb() {
         name TEXT NOT NULL,
         description TEXT DEFAULT '',
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        expires_at DATETIME,
         FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
       )
     `);
@@ -61,10 +75,30 @@ function initDb() {
         space_complexity TEXT DEFAULT 'O(1)',
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        expires_at DATETIME,
         FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE,
         FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE SET NULL
       )
     `);
+
+    // Database triggers keep the full-data expiry window accurate for every
+    // inserted or edited record, including writes made outside the API.
+    ['subjects', 'folders', 'programs'].forEach((table) => {
+      db.run(`
+        CREATE TRIGGER IF NOT EXISTS refresh_app_retention_after_${table}_insert
+        AFTER INSERT ON ${table}
+        BEGIN
+          UPDATE app_retention SET expires_at = datetime('now', '+7 days') WHERE id = 1;
+        END
+      `);
+      db.run(`
+        CREATE TRIGGER IF NOT EXISTS refresh_app_retention_after_${table}_update
+        AFTER UPDATE ON ${table}
+        BEGIN
+          UPDATE app_retention SET expires_at = datetime('now', '+7 days') WHERE id = 1;
+        END
+      `);
+    });
 
     // Migrations for existing databases:
     db.run(`ALTER TABLE programs ADD COLUMN author_name TEXT DEFAULT 'Anonymous'`, (err) => {
@@ -75,16 +109,54 @@ function initDb() {
       // Safe to ignore duplicate column error on subsequent launches
     });
 
+    // Add expiry columns to databases created before the retention policy.
+    db.run('ALTER TABLE subjects ADD COLUMN expires_at DATETIME', () => {});
+    db.run('ALTER TABLE folders ADD COLUMN expires_at DATETIME', () => {});
+    db.run('ALTER TABLE programs ADD COLUMN expires_at DATETIME', (migrationErr) => {
+      // Duplicate column errors are expected on later launches.
+      if (migrationErr && !migrationErr.message.includes('duplicate column')) {
+        console.error('Retention migration error:', migrationErr.message);
+      }
+      purgeExpiredData();
+    });
+
     // 3. Seed initial subjects and programs if database is brand new
     db.get('SELECT COUNT(*) as count FROM subjects', (err, row) => {
       if (err) return console.error('Check subjects count error:', err);
-      if (row.count === 0) {
-        console.log('Seeding initial open-source subjects and programs...');
-        seedInitialData();
-      } else {
-        seedFoldersIfEmpty();
-      }
+      db.get('SELECT cleared_at, expires_at <= CURRENT_TIMESTAMP AS expired FROM app_retention WHERE id = 1', (retentionErr, retention) => {
+        if (retentionErr) return console.error('Check retention state error:', retentionErr);
+        if (row.count === 0 && !retention.cleared_at && !retention.expired) {
+          console.log('Seeding initial open-source subjects and programs...');
+          seedInitialData();
+        } else if (row.count > 0 && !retention.cleared_at && !retention.expired) {
+          seedFoldersIfEmpty();
+        }
+      });
     });
+  });
+}
+
+// Clear the whole dataset after seven days without content changes. The
+// deadline is extended whenever the user creates or edits app data.
+function purgeExpiredData() {
+  db.serialize(() => {
+    db.run('BEGIN IMMEDIATE', (beginErr) => {
+      if (beginErr) return console.error('Start retention cleanup error:', beginErr.message);
+      db.run("DELETE FROM programs WHERE EXISTS (SELECT 1 FROM app_retention WHERE id = 1 AND expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP)");
+      db.run("DELETE FROM folders WHERE EXISTS (SELECT 1 FROM app_retention WHERE id = 1 AND expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP)");
+      db.run("DELETE FROM subjects WHERE EXISTS (SELECT 1 FROM app_retention WHERE id = 1 AND expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP)");
+      db.run("UPDATE app_retention SET cleared_at = CURRENT_TIMESTAMP, expires_at = NULL WHERE id = 1 AND expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP", function (deleteErr) {
+        if (deleteErr) console.error('Clear expired app data error:', deleteErr.message);
+        else if (this.changes) console.log('The 7-day data-retention window expired; all app data was cleared.');
+        db.run('COMMIT');
+      });
+    });
+  });
+}
+
+function recordDataActivity() {
+  db.run("UPDATE app_retention SET expires_at = datetime('now', '+7 days') WHERE id = 1", (err) => {
+    if (err) console.error('Extend data-retention window error:', err.message);
   });
 }
 
@@ -474,5 +546,8 @@ module.exports = {
   db,
   initDb,
   seedFoldersIfEmpty,
+  purgeExpiredData,
+  recordDataActivity,
 };
+
 
