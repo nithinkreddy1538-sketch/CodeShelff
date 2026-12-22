@@ -7,7 +7,7 @@
 
 **CodeShelf** is a lightweight, open-source web platform for archiving, organizing, and discovering programming solutions. Programs are organized into user-created subjects such as C Programming, Python, Data Structures, DBMS, Computer Networks, and more.
 
-The platform is designed to be simple, fast, and accessible without requiring user accounts or login.
+The platform is designed for public browsing and submissions without user accounts. Admin edits and deletions require a server-configured login.
 
 ## 🌐 Live Demo
 
@@ -22,8 +22,8 @@ https://codeshelff.onrender.com/
 * 📂 **User-Created Subjects**
   Create custom categories with names, icons, and descriptions, such as *Computer Networks*, *Artificial Intelligence*, and *Operating Systems*.
 
-* 💾 **Persistent SQLite Storage**
-  All subjects, folders, and programs are stored in an SQLite database on disk.
+* 💾 **SQLite Storage with Seven-Day Retention**
+  Subjects, folders, and programs are stored in an SQLite database and the full dataset is cleared after seven days without changes.
 
 * 🎨 **Pure HTML5, CSS3 & Vanilla JavaScript**
   No frontend frameworks or build tools such as React, Vite, Webpack, or Babel are required.
@@ -130,6 +130,8 @@ cd Ideathon
 npm install
 ```
 
+For local admin access, copy `.env.example` to `.env` and set a private `ADMIN_USERNAME` and `ADMIN_PASSWORD` before starting the server.
+
 ### 3. Start the Application
 
 ```bash
@@ -156,7 +158,9 @@ CodeShelf is also available online:
 
 https://codeshelff.onrender.com/
 
-If deployed using Render, make sure your SQLite database is stored on persistent storage if you need data to survive service restarts or redeployments.
+If deployed using Render, make sure your SQLite database is stored on persistent storage if you need data to survive service restarts or redeployments during the seven-day retention window.
+
+Set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in the deployment environment to enable the admin dashboard. Admin edits and deletions require a server-issued login token. Public program, subject, and folder submissions remain available.
 
 ### Data retention
 

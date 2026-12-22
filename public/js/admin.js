@@ -1,6 +1,6 @@
-// CodeShelf - Admin Dashboard Controller (Protected with Admin / Admin123)
+// CodeShelf - Admin Dashboard Controller
 let adminState = {
-  isAuthenticated: localStorage.getItem('codeshelf_admin_auth') === 'true',
+  isAuthenticated: Boolean(localStorage.getItem('codeshelf_admin_token')),
   activeTab: 'folders', // 'folders' | 'programs' | 'subjects'
   subjects: [],
   folders: [],
@@ -30,22 +30,21 @@ function initAdminAuth() {
 }
 
 function initAdminEventListeners() {
-  // Admin Login Handler (Username: Admin, Password: Admin123)
+  // Admin credentials are checked by the server.
   const loginForm = document.getElementById('adminLoginForm');
   if (loginForm) {
-    loginForm.addEventListener('submit', (e) => {
+    loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const u = (document.getElementById('adminUsername').value || '').trim();
-      const p = (document.getElementById('adminPassword').value || '').trim();
+      const p = document.getElementById('adminPassword').value || '';
 
-      if (u.toLowerCase() === 'admin' && (p === 'Admin123' || p === 'admin123')) {
+      try {
+        const result = await API.adminLogin(u, p);
+        localStorage.setItem('codeshelf_admin_token', result.token);
         adminState.isAuthenticated = true;
-        localStorage.setItem('codeshelf_admin_auth', 'true');
-        localStorage.setItem('codeshelf_admin_token', 'token_' + Date.now());
-        showToast('🔓 Signed in as Admin successfully!', 'success');
         initAdminAuth();
-      } else {
-        showToast('Invalid credentials. Use Username: Admin, Password: Admin123', 'error');
+      } catch (err) {
+        showToast(err.message, 'error');
       }
     });
   }
@@ -55,7 +54,6 @@ function initAdminEventListeners() {
   if (btnLogout) {
     btnLogout.addEventListener('click', () => {
       adminState.isAuthenticated = false;
-      localStorage.removeItem('codeshelf_admin_auth');
       localStorage.removeItem('codeshelf_admin_token');
       showToast('Logged out from Admin portal.', 'success');
       initAdminAuth();
@@ -542,3 +540,4 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
 }
+

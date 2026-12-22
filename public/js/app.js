@@ -37,9 +37,9 @@ const LANG_EXTENSIONS = {
   bash: 'sh',
 };
 
-// Admin Mode & Direct Access (Zero Auth required)
+// Only show admin actions after the server has issued an admin token.
 function isAdmin() {
-  return true;
+  return Boolean(localStorage.getItem('codeshelf_admin_token'));
 }
 
 function updateAdminUI() {
@@ -742,7 +742,7 @@ async function updateProgramFolders(subjectId, selectedFolderId = null) {
   }
 }
 
-// Handle Program Form Submission (Permanent SQLite Save)
+// Handle Program Form Submission (SQLite save)
 async function handleProgramSubmit(e) {
   e.preventDefault();
   const subjectId = document.getElementById('progSubject').value;
@@ -807,7 +807,7 @@ async function handleProgramSubmit(e) {
       await navigator.clipboard.writeText(code);
       showToast(`🎉 Program "${title}" added to folder! Code copied to clipboard.`, 'success');
     } catch (clipErr) {
-      showToast(`Program permanently saved to database!`, 'success');
+      showToast('Program saved. All app data clears after 7 days without changes.', 'success');
     }
 
     closeAllModals();
@@ -1059,3 +1059,4 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
 }
+

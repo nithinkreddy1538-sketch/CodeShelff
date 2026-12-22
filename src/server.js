@@ -1,10 +1,14 @@
+require('dotenv').config();
+
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
-const { db, initDb } = require('./db');
+const crypto = require('crypto');
+const { db, initDb, recordDataActivity } = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const adminTokens = new Map();
 
 // Initialize Database & Tables
 initDb();
@@ -17,19 +21,35 @@ app.use(express.urlencoded({ extended: true }));
 // Serve Static Frontend (HTML, CSS, JS)
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
+function requireAdmin(req, res, next) {
+  const token = (req.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  const expiresAt = token ? adminTokens.get(token) : null;
+  if (!expiresAt || expiresAt <= Date.now()) {
+    if (token) adminTokens.delete(token);
+    return res.status(401).json({ error: 'Admin login required.' });
+  }
+  next();
+}
+
 // ==========================================
 // REST API: ADMIN AUTHENTICATION
 // ==========================================
 app.post('/api/admin/login', (req, res) => {
   const { username, password } = req.body;
-  const user = (username || '').trim().toLowerCase();
-  const pass = (password || '').trim();
+  const configuredUsername = process.env.ADMIN_USERNAME;
+  const configuredPassword = process.env.ADMIN_PASSWORD;
+  if (!configuredUsername || !configuredPassword) {
+    return res.status(503).json({ error: 'Admin login is not configured on the server.' });
+  }
 
-  // Admin credentials: Admin / Admin123
-  if (user === 'admin' && (pass === 'Admin123' || pass.toLowerCase() === 'admin123')) {
+  const user = (username || '').trim().toLowerCase();
+  const pass = typeof password === 'string' ? password : '';
+  if (user === configuredUsername.trim().toLowerCase() && pass === configuredPassword) {
+    const token = crypto.randomBytes(32).toString('hex');
+    adminTokens.set(token, Date.now() + 8 * 60 * 60 * 1000);
     return res.json({
       success: true,
-      token: 'codeshelf_admin_token_' + Date.now(),
+      token,
       role: 'admin',
       user: 'Administrator',
       message: 'Admin authenticated successfully.',
@@ -37,7 +57,7 @@ app.post('/api/admin/login', (req, res) => {
   }
 
   return res.status(401).json({
-    error: 'Invalid admin credentials. Use username: admin, password: admin123',
+    error: 'Invalid admin credentials.',
   });
 });
 
@@ -100,13 +120,14 @@ app.post('/api/subjects', (req, res) => {
       name: cleanName,
       description: cleanDesc,
       icon: cleanIcon,
-      message: 'Subject created successfully and saved permanently.',
+      message: 'Subject created. The app data will be cleared after 7 days without changes.',
     });
+    recordDataActivity();
   });
 });
 
 // 4. Update subject
-app.put('/api/subjects/:id', (req, res) => {
+app.put('/api/subjects/:id', requireAdmin, (req, res) => {
   const { name, description, icon } = req.body;
   const subjectId = req.params.id;
 
@@ -118,12 +139,13 @@ app.put('/api/subjects/:id', (req, res) => {
   db.run(query, [name.trim(), description || '', icon || 'folder-code', subjectId], function (err) {
     if (err) return res.status(500).json({ error: err.message });
     if (this.changes === 0) return res.status(404).json({ error: 'Subject not found' });
+    recordDataActivity();
     res.json({ message: 'Subject updated successfully.' });
   });
 });
 
 // 5. Delete subject (cascades to all programs inside)
-app.delete('/api/subjects/:id', (req, res) => {
+app.delete('/api/subjects/:id', requireAdmin, (req, res) => {
   const subjectId = req.params.id;
   db.run('DELETE FROM subjects WHERE id = ?', [subjectId], function (err) {
     if (err) return res.status(500).json({ error: err.message });
@@ -220,8 +242,9 @@ app.post(['/api/subjects/:id/folders', '/api/folders'], (req, res) => {
         subject_id: Number(subId),
         name: name.trim(),
         description: description ? description.trim() : '',
-        message: 'Folder created successfully.',
+        message: 'Folder created. The app data will be cleared after 7 days without changes.',
       });
+      recordDataActivity();
     });
   };
 
@@ -266,7 +289,7 @@ app.post(['/api/subjects/:id/folders', '/api/folders'], (req, res) => {
 });
 
 // 3. Delete folder
-app.delete('/api/folders/:id', (req, res) => {
+app.delete('/api/folders/:id', requireAdmin, (req, res) => {
   const folderId = req.params.id;
   db.run('DELETE FROM folders WHERE id = ?', [folderId], function (err) {
     if (err) return res.status(500).json({ error: err.message });
@@ -427,8 +450,9 @@ app.post('/api/programs', (req, res) => {
           language: cleanLang,
           folder_id: cleanFolderId,
           code,
-          message: 'Program permanently saved in database.',
+          message: 'Program saved. All app data will be cleared after 7 days without changes.',
         });
+        recordDataActivity();
       }
     );
   };
@@ -472,7 +496,7 @@ app.post('/api/programs', (req, res) => {
 
 
 // 5. Update program
-app.put('/api/programs/:id', (req, res) => {
+app.put('/api/programs/:id', requireAdmin, (req, res) => {
   const {
     subject_id,
     folder_id,
@@ -531,13 +555,14 @@ app.put('/api/programs/:id', (req, res) => {
     function (err) {
       if (err) return res.status(500).json({ error: err.message });
       if (this.changes === 0) return res.status(404).json({ error: 'Program not found' });
+      recordDataActivity();
       res.json({ message: 'Program updated successfully.' });
     }
   );
 });
 
 // 5. Delete program
-app.delete('/api/programs/:id', (req, res) => {
+app.delete('/api/programs/:id', requireAdmin, (req, res) => {
   const programId = req.params.id;
   db.run('DELETE FROM programs WHERE id = ?', [programId], function (err) {
     if (err) return res.status(500).json({ error: err.message });
@@ -607,6 +632,7 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log(`====================================================`);
   console.log(`🚀 CodeShelf Open Source Platform is running!`);
   console.log(`🔗 Local Address: http://localhost:${PORT}`);
-  console.log(`📁 Permanent Database: SQLite (data/database.sqlite)`);
+  console.log(`📁 SQLite Database: data/database.sqlite (full data clears after 7 inactive days)`);
   console.log(`====================================================`);
 });
+

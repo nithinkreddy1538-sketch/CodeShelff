@@ -13,6 +13,11 @@ function getApiBaseUrl() {
 
 const API_BASE = getApiBaseUrl();
 
+function getAdminAuthHeaders() {
+  const token = localStorage.getItem('codeshelf_admin_token');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 const API = {
   // Admin Auth
   async adminLogin(username, password) {
@@ -53,6 +58,7 @@ const API = {
   async deleteSubject(id) {
     const res = await fetch(`${API_BASE}/subjects/${id}`, {
       method: 'DELETE',
+      headers: getAdminAuthHeaders(),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || 'Failed to delete subject');
@@ -93,6 +99,7 @@ const API = {
   async deleteFolder(folderId) {
     const res = await fetch(`${API_BASE}/folders/${folderId}`, {
       method: 'DELETE',
+      headers: getAdminAuthHeaders(),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || 'Failed to delete folder');
@@ -134,7 +141,7 @@ const API = {
   async updateProgram(id, data) {
     const res = await fetch(`${API_BASE}/programs/${id}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getAdminAuthHeaders() },
       body: JSON.stringify(data),
     });
     const json = await res.json();
@@ -145,6 +152,7 @@ const API = {
   async deleteProgram(id) {
     const res = await fetch(`${API_BASE}/programs/${id}`, {
       method: 'DELETE',
+      headers: getAdminAuthHeaders(),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || 'Failed to delete program');
@@ -169,4 +177,5 @@ const API = {
     return `${API_BASE}/export`;
   }
 };
+
 
