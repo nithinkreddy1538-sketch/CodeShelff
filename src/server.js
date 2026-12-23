@@ -150,6 +150,7 @@ app.delete('/api/subjects/:id', requireAdmin, (req, res) => {
   db.run('DELETE FROM subjects WHERE id = ?', [subjectId], function (err) {
     if (err) return res.status(500).json({ error: err.message });
     if (this.changes === 0) return res.status(404).json({ error: 'Subject not found' });
+    recordDataActivity();
     res.json({ message: 'Subject and all its associated programs deleted permanently.' });
   });
 });
@@ -294,6 +295,7 @@ app.delete('/api/folders/:id', requireAdmin, (req, res) => {
   db.run('DELETE FROM folders WHERE id = ?', [folderId], function (err) {
     if (err) return res.status(500).json({ error: err.message });
     if (this.changes === 0) return res.status(404).json({ error: 'Folder not found' });
+    recordDataActivity();
     res.json({ message: 'Folder deleted successfully.' });
   });
 });
@@ -567,6 +569,7 @@ app.delete('/api/programs/:id', requireAdmin, (req, res) => {
   db.run('DELETE FROM programs WHERE id = ?', [programId], function (err) {
     if (err) return res.status(500).json({ error: err.message });
     if (this.changes === 0) return res.status(404).json({ error: 'Program not found' });
+    recordDataActivity();
     res.json({ message: 'Program deleted successfully.' });
   });
 });
@@ -606,17 +609,22 @@ app.get('/api/export', (req, res) => {
   db.all('SELECT * FROM subjects ORDER BY id ASC', [], (err, subjects) => {
     if (err) return res.status(500).json({ error: err.message });
 
-    db.all('SELECT * FROM programs ORDER BY id ASC', [], (err, programs) => {
+    db.all('SELECT * FROM folders ORDER BY id ASC', [], (err, folders) => {
       if (err) return res.status(500).json({ error: err.message });
 
-      res.setHeader('Content-Disposition', 'attachment; filename=codeshelf-backup.json');
-      res.setHeader('Content-Type', 'application/json');
-      res.json({
-        platform: 'CodeShelf Open Source Program Library',
-        version: '1.0.0',
-        exported_at: new Date().toISOString(),
-        subjects,
-        programs,
+      db.all('SELECT * FROM programs ORDER BY id ASC', [], (err, programs) => {
+        if (err) return res.status(500).json({ error: err.message });
+
+        res.setHeader('Content-Disposition', 'attachment; filename=codeshelf-backup.json');
+        res.setHeader('Content-Type', 'application/json');
+        res.json({
+          platform: 'CodeShelf Open Source Program Library',
+          version: '1.0.0',
+          exported_at: new Date().toISOString(),
+          subjects,
+          folders,
+          programs,
+        });
       });
     });
   });
@@ -632,7 +640,9 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log(`====================================================`);
   console.log(`🚀 CodeShelf Open Source Platform is running!`);
   console.log(`🔗 Local Address: http://localhost:${PORT}`);
-  console.log(`📁 SQLite Database: data/database.sqlite (full data clears after 7 inactive days)`);
+  console.log(process.env.DATABASE_URL
+    ? '🗄️ Hosted PostgreSQL database (full data clears after 7 inactive days)'
+    : '📁 SQLite Database: data/database.sqlite (full data clears after 7 inactive days)');
   console.log(`====================================================`);
 });
 
