@@ -5,7 +5,8 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node src/server.js"
+    "dev": "node src/server.js",
+    "import:sqlite": "node scripts/import-sqlite-to-postgres.js"
   },
   "keywords": [
     "open-source",
@@ -23,9 +24,11 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "pg": "^8.23.1",
     "sqlite3": "^5.1.7"
   },
   "engines": {
     "node": ">=18.0.0"
   }
 }
+
