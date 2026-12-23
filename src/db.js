@@ -1,23 +1,83 @@
-const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
 const fs = require('fs');
 
-const dataDir = path.join(__dirname, '..', 'data');
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
+const isPostgres = Boolean(process.env.DATABASE_URL);
+
+function createPostgresAdapter() {
+  const { Client } = require('pg');
+  const client = new Client({
+    connectionString: process.env.DATABASE_URL,
+    ssl: process.env.PGSSL === 'disable' ? false : { rejectUnauthorized: false },
+  });
+  const ready = client.connect();
+  ready.then(() => console.log('Connected to hosted PostgreSQL database.'))
+    .catch((err) => console.error('Error connecting to PostgreSQL:', err.message));
+
+  const sqlForPostgres = (sql) => {
+    let parameterIndex = 0;
+    return sql
+      .replace(/^\s*PRAGMA\s+foreign_keys\s*=\s*ON\s*;?\s*$/i, '')
+      .replace(/\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b/gi, 'SERIAL PRIMARY KEY')
+      .replace(/\bDATETIME\b/gi, 'TIMESTAMP')
+      .replace(/\bINSERT\s+OR\s+IGNORE\s+INTO\b/gi, 'INSERT INTO')
+      .replace(/datetime\('now',\s*'\+7 days'\)/gi, "CURRENT_TIMESTAMP + INTERVAL '7 days'")
+      .replace(/\bBEGIN\s+IMMEDIATE\b/gi, 'BEGIN')
+      .replace(/LIKE\s+"(%[^\"]+%)"/gi, "LIKE '$1'")
+      .replace(/\?/g, () => `$${++parameterIndex}`);
+  };
+
+  const db = {
+    serialize(callback) { callback(); },
+    run(sql, params, callback) {
+      if (typeof params === 'function') { callback = params; params = []; }
+      params = params || [];
+      if (/^\s*PRAGMA\b/i.test(sql)) {
+        if (callback) callback.call({ changes: 0, lastID: undefined }, null);
+        return db;
+      }
+      let query = sqlForPostgres(sql);
+      if (/^\s*INSERT\s+INTO\s+app_retention\b/i.test(query) && /ON\s+CONFLICT/i.test(sql) === false) {
+        query += ' ON CONFLICT (id) DO NOTHING';
+      }
+      const isInsert = /^\s*INSERT\b/i.test(query) && !/\bRETURNING\b/i.test(query);
+      if (isInsert) query += ' RETURNING id';
+      ready.then(() => client.query(query, params)).then((result) => {
+        if (callback) callback.call({ changes: result.rowCount || 0, lastID: result.rows[0]?.id }, null);
+      }).catch((err) => { if (callback) callback.call({ changes: 0 }, err); else console.error(err); });
+      return db;
+    },
+    all(sql, params, callback) {
+      if (typeof params === 'function') { callback = params; params = []; }
+      ready.then(() => client.query(sqlForPostgres(sql), params || []))
+        .then((result) => callback(null, result.rows))
+        .catch((err) => callback(err));
+      return db;
+    },
+    get(sql, params, callback) {
+      if (typeof params === 'function') { callback = params; params = []; }
+      ready.then(() => client.query(sqlForPostgres(sql), params || []))
+        .then((result) => callback(null, result.rows[0]))
+        .catch((err) => callback(err));
+      return db;
+    },
+  };
+  return db;
 }
 
-const dbPath = path.join(dataDir, 'database.sqlite');
-const db = new sqlite3.Database(dbPath, (err) => {
-  if (err) {
-    console.error('Error opening SQLite database:', err.message);
-  } else {
-    console.log('Connected to permanent SQLite database at:', dbPath);
-  }
-});
-
-// Enable foreign keys
-db.run('PRAGMA foreign_keys = ON');
+let db;
+if (isPostgres) {
+  db = createPostgresAdapter();
+} else {
+  const sqlite3 = require('sqlite3').verbose();
+  const dataDir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+  if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+  const dbPath = path.join(dataDir, 'database.sqlite');
+  db = new sqlite3.Database(dbPath, (err) => {
+    if (err) console.error('Error opening SQLite database:', err.message);
+    else console.log('Connected to SQLite database at:', dbPath);
+  });
+  db.run('PRAGMA foreign_keys = ON');
+}
 
 function initDb() {
   const retentionCleanupTimer = setInterval(purgeExpiredData, 60 * 1000);
@@ -81,9 +141,9 @@ function initDb() {
       )
     `);
 
-    // Database triggers keep the full-data expiry window accurate for every
-    // inserted or edited record, including writes made outside the API.
-    ['subjects', 'folders', 'programs'].forEach((table) => {
+    // SQLite triggers keep the expiry window accurate for writes made outside
+    // the API. PostgreSQL writes use the API activity helper instead.
+    (isPostgres ? [] : ['subjects', 'folders', 'programs']).forEach((table) => {
       db.run(`
         CREATE TRIGGER IF NOT EXISTS refresh_app_retention_after_${table}_insert
         AFTER INSERT ON ${table}
@@ -101,18 +161,18 @@ function initDb() {
     });
 
     // Migrations for existing databases:
-    db.run(`ALTER TABLE programs ADD COLUMN author_name TEXT DEFAULT 'Anonymous'`, (err) => {
+    db.run(`ALTER TABLE programs ADD COLUMN ${isPostgres ? 'IF NOT EXISTS ' : ''}author_name TEXT DEFAULT 'Anonymous'`, (err) => {
       // Safe to ignore duplicate column error on subsequent launches
     });
 
-    db.run(`ALTER TABLE programs ADD COLUMN folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL`, (err) => {
+    db.run(`ALTER TABLE programs ADD COLUMN ${isPostgres ? 'IF NOT EXISTS ' : ''}folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL`, (err) => {
       // Safe to ignore duplicate column error on subsequent launches
     });
 
     // Add expiry columns to databases created before the retention policy.
-    db.run('ALTER TABLE subjects ADD COLUMN expires_at DATETIME', () => {});
-    db.run('ALTER TABLE folders ADD COLUMN expires_at DATETIME', () => {});
-    db.run('ALTER TABLE programs ADD COLUMN expires_at DATETIME', (migrationErr) => {
+    db.run(`ALTER TABLE subjects ADD COLUMN ${isPostgres ? 'IF NOT EXISTS ' : ''}expires_at DATETIME`, () => {});
+    db.run(`ALTER TABLE folders ADD COLUMN ${isPostgres ? 'IF NOT EXISTS ' : ''}expires_at DATETIME`, () => {});
+    db.run(`ALTER TABLE programs ADD COLUMN ${isPostgres ? 'IF NOT EXISTS ' : ''}expires_at DATETIME`, (migrationErr) => {
       // Duplicate column errors are expected on later launches.
       if (migrationErr && !migrationErr.message.includes('duplicate column')) {
         console.error('Retention migration error:', migrationErr.message);
