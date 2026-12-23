@@ -158,13 +158,26 @@ CodeShelf is also available online:
 
 https://codeshelff.onrender.com/
 
-If deployed using Render, make sure your SQLite database is stored on persistent storage if you need data to survive service restarts or redeployments during the seven-day retention window.
+The Render Blueprint connects the web app to Render Postgres, so folders and programs are shared by everyone using the deployed app and survive web-service restarts. Local development continues to use SQLite unless `DATABASE_URL` is set.
 
 Set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in the deployment environment to enable the admin dashboard. Admin edits and deletions require a server-issued login token. Public program, subject, and folder submissions remain available.
 
 ### Data retention
 
-The app keeps its full dataset, including built-in examples and user-created programs, subjects, and folders, for at least seven days. After seven days without creating or editing data, the entire dataset is automatically deleted. Cleanup runs at startup and once per minute while the server is running. The app stays empty after the first full cleanup instead of restoring starter examples.
+The app keeps its full dataset, including built-in examples and user-created programs, subjects, and folders, for seven days after the most recent create, edit, or delete. Cleanup runs at startup and once per minute while the server is running. The app stays empty after the first full cleanup instead of restoring starter examples.
+
+### Render database setup and local data import
+
+The `render.yaml` Blueprint defines a free Render Postgres database and connects it to the web service through `DATABASE_URL`. Render's free Postgres databases expire 30 days after creation; upgrade the database before expiration if the deployed app needs to keep operating longer.
+
+To copy the current local SQLite data (subjects, folders, and programs) into the new hosted database:
+
+1. Deploy the Blueprint and wait for the app to finish its first startup.
+2. Download or copy the database's **external** connection string from the Render dashboard. Keep it private.
+3. Set `DATABASE_URL` in the local shell to that connection string.
+4. Run `npm run import:sqlite -- --replace` from the project directory.
+
+The import replaces the destination database contents with the local SQLite dataset, including starter data. It keeps record IDs and folder assignments and starts a fresh seven-day retention window. The `--replace` flag is required because the destination rows are replaced.
 
 ---
 
