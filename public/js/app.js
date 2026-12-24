@@ -628,8 +628,43 @@ function backToAllFolders(e) {
   loadStats();
 }
 
+async function copyExactText(text) {
+  if (navigator.clipboard && window.ClipboardItem) {
+    try {
+      const blob = new Blob([text], { type: 'text/plain' });
+      await navigator.clipboard.write([
+        new ClipboardItem({ 'text/plain': blob }),
+      ]);
+      return;
+    } catch (error) {
+      // Fall back to the standard text API when rich clipboard writes are blocked.
+    }
+  }
+
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.left = '-9999px';
+  document.body.appendChild(textarea);
+  textarea.select();
+
+  try {
+    if (!document.execCommand('copy')) {
+      throw new Error('Clipboard copy failed');
+    }
+  } finally {
+    textarea.remove();
+  }
+}
+
 // Quick 1-click copy from card/row with visual feedback
-function copyCodeQuick(e, programId) {
+async function copyCodeQuick(e, programId) {
   e.stopPropagation();
   let prog = state.folderPrograms.find((p) => p.id === programId);
   if (!prog) return;
@@ -637,7 +672,8 @@ function copyCodeQuick(e, programId) {
   const btn = e.currentTarget;
   const originalHtml = btn.innerHTML;
 
-  navigator.clipboard.writeText(prog.code).then(() => {
+  try {
+    await copyExactText(prog.code);
     btn.innerHTML = '✅ Copied!';
     btn.classList.add('btn-copied');
     showToast(`Source code for "${prog.title}" copied to clipboard!`, 'success');
@@ -646,9 +682,9 @@ function copyCodeQuick(e, programId) {
       btn.innerHTML = originalHtml;
       btn.classList.remove('btn-copied');
     }, 2000);
-  }).catch(() => {
+  } catch (error) {
     showToast('Failed to copy to clipboard.', 'error');
-  });
+  }
 }
 
 // ==========================================
@@ -804,7 +840,7 @@ async function handleProgramSubmit(e) {
 
     // Automatically copy the uploaded code to clipboard for the user!
     try {
-      await navigator.clipboard.writeText(code);
+      await copyExactText(code);
       showToast(`🎉 Program "${title}" added to folder! Code copied to clipboard.`, 'success');
     } catch (clipErr) {
       showToast('Program saved. All app data clears after 7 days without changes.', 'success');
@@ -904,8 +940,9 @@ async function openViewProgramModal(programId) {
     const copyBtnModal = document.getElementById('btnCopyCodeModal');
     copyBtnModal.textContent = '📋 Copy Code';
     copyBtnModal.classList.remove('btn-copied');
-    copyBtnModal.onclick = () => {
-      navigator.clipboard.writeText(prog.code).then(() => {
+    copyBtnModal.onclick = async () => {
+      try {
+        await copyExactText(prog.code);
         copyBtnModal.textContent = '✅ Copied to Clipboard!';
         copyBtnModal.classList.add('btn-copied');
         showToast(`Code for "${prog.title}" copied to clipboard!`, 'success');
@@ -913,7 +950,9 @@ async function openViewProgramModal(programId) {
           copyBtnModal.textContent = '📋 Copy Code';
           copyBtnModal.classList.remove('btn-copied');
         }, 2200);
-      });
+      } catch (error) {
+        showToast('Failed to copy to clipboard.', 'error');
+      }
     };
 
     document.getElementById('btnDownloadCodeModal').onclick = () => {
@@ -1059,4 +1098,3 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
 }
-
