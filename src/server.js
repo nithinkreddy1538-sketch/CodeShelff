@@ -177,7 +177,7 @@ app.get('/api/folders', (req, res) => {
     query += ' WHERE f.subject_id = ?';
     params.push(subject_id);
   }
-  query += ' GROUP BY f.id ORDER BY s.name ASC, f.name ASC';
+  query += ' GROUP BY f.id, s.name, s.icon ORDER BY s.name ASC, f.name ASC';
 
   db.all(query, params, (err, rows) => {
     if (err) return res.status(500).json({ error: err.message });
