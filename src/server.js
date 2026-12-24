@@ -198,7 +198,7 @@ app.get('/api/folders/:id', (req, res) => {
     JOIN subjects s ON f.subject_id = s.id
     LEFT JOIN programs p ON f.id = p.folder_id
     WHERE f.id = ?
-    GROUP BY f.id
+    GROUP BY f.id, s.name, s.icon
   `;
   db.get(query, [folderId], (err, row) => {
     if (err) return res.status(500).json({ error: err.message });
